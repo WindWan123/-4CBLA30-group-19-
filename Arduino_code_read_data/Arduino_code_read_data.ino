@@ -2,6 +2,8 @@
 #include "DHT.h"
 #include "HX711.h"
 #include <INA226_WE.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
 
 // -----------------------------
 // DHT22 (3 sensors)
@@ -19,8 +21,8 @@ DHT dht3(DHT_PIN_3, DHTTYPE);
 // -----------------------------
 // HX711
 // -----------------------------
-#define DT_PIN  1
-#define SCK_PIN 2
+#define DT_PIN  6
+#define SCK_PIN 7
 HX711 scale;
 float calibration_factor = -7050.0;
 
@@ -29,6 +31,15 @@ float calibration_factor = -7050.0;
 // -----------------------------
 #define INA226_ADDRESS 0x40
 INA226_WE ina226(INA226_ADDRESS);
+
+// -----------------------------
+// OLED SSD1306
+// -----------------------------
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+#define OLED_RESET -1          // -1 = share Arduino reset pin
+#define OLED_ADDRESS 0x3C      // common default; some modules use 0x3D
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 
 // -----------------------------
 // Timing (no delay blocking)
@@ -42,6 +53,9 @@ const unsigned long interval = 2000; // ms
 void setup() {
   Serial.begin(9600);
 
+  // I2C (needed by INA226 and OLED)
+  Wire.begin();
+
   // DHT
   dht1.begin();
   dht2.begin();
@@ -52,8 +66,21 @@ void setup() {
   scale.set_scale();
   scale.tare();
 
+  // OLED
+  if (!display.begin(SSD1306_SWITCHCAPVCC, OLED_ADDRESS)) {
+    Serial.println("SSD1306 not found!");
+    // not fatal — continue without display
+  } else {
+    display.clearDisplay();
+    display.setTextColor(SSD1306_WHITE);
+    display.setTextSize(1);
+    display.setCursor(0, 0);
+    display.println("Absorption Toolbox");
+    display.println("Initializing...");
+    display.display();
+  }
+
   // INA226
-  Wire.begin();
   if (!ina226.init()) {
     Serial.println("INA226 not found!");
     while (1);
@@ -79,6 +106,44 @@ void readDHT(DHT &sensor, float &temp, float &humi) {
     temp = -999;
     humi = -999;
   }
+}
+
+// -----------------------------
+// OLED update helper
+// -----------------------------
+void updateDisplay(float weight, unsigned long elapsedMs) {
+  display.clearDisplay();
+
+  // Header
+  display.setTextSize(1);
+  display.setCursor(0, 0);
+  display.println("Mass loss monitor");
+
+  // Weight (large)
+  display.setTextSize(2);
+  display.setCursor(0, 18);
+  if (weight <= -999) {
+    display.println("HX711 ERR");
+  } else {
+    display.print(weight, 2);
+    display.println(" g");
+  }
+
+  // Elapsed time (small, bottom)
+  unsigned long s = elapsedMs / 1000UL;
+  unsigned long m = s / 60UL;
+  unsigned long h = m / 60UL;
+  display.setTextSize(1);
+  display.setCursor(0, 52);
+  display.print("t = ");
+  if (h < 10) display.print("0");
+  display.print(h); display.print(":");
+  if ((m % 60) < 10) display.print("0");
+  display.print(m % 60); display.print(":");
+  if ((s % 60) < 10) display.print("0");
+  display.print(s % 60);
+
+  display.display();
 }
 
 // -----------------------------
@@ -117,6 +182,11 @@ void loop() {
     float voltage = ina226.getBusVoltage_V();
     float current = ina226.getCurrent_mA();
     float power   = ina226.getBusPower();
+
+    // -------------------------
+    // OLED update
+    // -------------------------
+    updateDisplay(weight, millis());
 
     // -------------------------
     // Output (CSV format)
